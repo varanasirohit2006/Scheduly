@@ -13,12 +13,16 @@
 
 ## ✨ Features
 
-- 🤖 **AI Post Generation** — Generate professional social media content using Google Gemini AI with customizable tones
-- 📆 **Smart Scheduling** — Schedule posts to publish at the perfect time across multiple platforms
-- 🔗 **Multi-Platform Publishing** — Connect and publish to LinkedIn, Instagram, X (Twitter), and Facebook
+- 🤖 **AI Post Generation** — Generate social media posts with Google Gemini AI and optional visuals via Pollinations.ai
+- 🎯 **Per-Platform AI Adaptation** — Tailor a single draft into platform-optimized captions for LinkedIn, Instagram, X (Twitter), and Facebook
+- 🗓️ **AI Campaign Planner & Bulk Scheduling** — Turn one topic into a multi-day content plan and bulk-schedule every post from `/campaigns`
+- 🧠 **AI Hook & Engagement Coach** — Score drafts on hook, clarity, CTA, and hashtags with actionable tips and one-click rewrites
+- ⏱️ **Smart Best Slots** — Discover conflict-free optimal posting times over the next 7 days based on your existing queue
+- 📆 **Interactive Calendar & Post Lifecycle** — Switch between Queue and Calendar views with drag-and-drop rescheduling, inline editing, deletion, and failed-post retries
+- 👀 **Live Multi-Platform Preview** — Preview how your post and media render on X, LinkedIn, Instagram, and Facebook before publishing
+- 🔗 **Multi-Platform Publishing** — Connect and publish to LinkedIn, Instagram, X (Twitter), and Facebook via Zernio
 - 📊 **Dashboard Analytics** — Track your posts, connected accounts, and recent activity at a glance
-- 🔐 **Secure Authentication** — JWT-based auth with social login support
-- ☁️ **Media Uploads** — Attach images and videos to your posts via Cloudinary
+- 🔐 **Secure Authentication & Media Uploads** — JWT-based auth with social login support and Cloudinary media uploads (images & videos)
 
 ---
 
@@ -56,10 +60,13 @@ Scheduly/
 │   ├── src/
 │   │   ├── assets/          # Images & asset exports
 │   │   ├── components/      # Reusable UI components
-│   │   │   └── Home/        # Landing page sections
+│   │   │   ├── Home/        # Landing page sections
+│   │   │   ├── Scheduler/   # Calendar, live preview, AI coach & smart slot picker
+│   │   │   ├── BrandIcons.tsx
+│   │   │   └── DashboardLayout.tsx
 │   │   ├── context/         # Auth context provider
-│   │   ├── pages/           # Route pages
-│   │   ├── utils/           # API helper utilities
+│   │   ├── pages/           # Route pages (Home, Login, Dashboard, Accounts, Scheduler, AIComposer, CampaignPlanner)
+│   │   ├── utils/           # API helper utilities (`api.ts`)
 │   │   ├── App.tsx          # Root app with routing
 │   │   ├── main.tsx         # Entry point
 │   │   └── index.css        # Global styles
@@ -70,9 +77,9 @@ Scheduly/
 │   ├── config/              # DB, Cloudinary, Multer, Scheduler, Zernio config
 │   ├── controllers/         # Route handlers
 │   ├── middleware/          # Auth middleware
-│   ├── models/              # Mongoose schemas
+│   ├── models/              # Mongoose schemas (User, Account, Post, Generation)
 │   ├── routes/              # API route definitions
-│   ├── utils/               # Shared helpers (platform validation)
+│   ├── utils/               # Shared helpers (`platforms.ts`, `postHelpers.ts`)
 │   ├── server.ts            # Entry point
 │   └── package.json
 │
@@ -161,8 +168,16 @@ The app will be available at `http://localhost:5173`
 | DELETE | `/api/accounts/:id` | Bearer | Disconnect & delete a social account |
 | GET | `/api/posts` | Bearer | Get all posts for the authenticated user |
 | GET | `/api/posts/generations` | Bearer | Get AI content generation history |
-| POST | `/api/posts` | Bearer | Schedule or immediately publish a post (supports `multipart/form-data` media up to 50 MB) |
+| GET | `/api/posts/best-slots` | Bearer | Get conflict-free optimal scheduling slots (`?platforms=&count=`) |
+| POST | `/api/posts` | Bearer | Schedule or publish a post (supports `multipart/form-data` up to 50 MB and `platformContents`) |
 | POST | `/api/posts/generate` | Bearer | Generate post caption (Gemini) and optional image (Pollinations.ai) |
+| POST | `/api/posts/adapt` | Bearer | Adapt a caption into per-platform variants via Gemini AI |
+| POST | `/api/posts/campaign` | Bearer | Generate a multi-day AI content campaign (`2–7` days) |
+| POST | `/api/posts/bulk` | Bearer | Bulk-schedule or publish multiple posts in one request |
+| POST | `/api/posts/coach` | Bearer | Score draft hook, clarity, CTA & hashtags with AI rewrite suggestions |
+| PATCH | `/api/posts/:id` | Bearer | Edit content, `platformContents`, platforms, or reschedule a post |
+| DELETE | `/api/posts/:id` | Bearer | Delete a post (returns `409` if currently publishing) |
+| POST | `/api/posts/:id/retry` | Bearer | Retry immediate publishing for a failed post |
 
 ---
 

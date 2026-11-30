@@ -68,6 +68,14 @@ export const api = {
             body: isFormData ? (body as FormData) : JSON.stringify(body),
         });
     },
+    patch: <T = Record<string, unknown>>(endpoint: string, body?: unknown, options?: RequestInit) => {
+        const isFormData = body instanceof FormData;
+        return apiRequest<T>(endpoint, {
+            ...options,
+            method: "PATCH",
+            body: isFormData ? (body as FormData) : body !== undefined ? JSON.stringify(body) : undefined,
+        });
+    },
     delete: <T = Record<string, unknown>>(endpoint: string, options?: RequestInit) =>
         apiRequest<T>(endpoint, { ...options, method: "DELETE" }),
 };

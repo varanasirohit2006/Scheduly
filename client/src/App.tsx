@@ -7,6 +7,7 @@ import Dashboard from "./pages/Dashboard";
 import Accounts from "./pages/Accounts";
 import Scheduler from "./pages/Scheduler";
 import AIComposer from "./pages/AIComposer";
+import CampaignPlanner from "./pages/CampaignPlanner";
 
 export default function App() {
     return (
@@ -22,6 +23,7 @@ export default function App() {
                     <Route path="/accounts" element={<Accounts />} />
                     <Route path="/schedule" element={<Scheduler />} />
                     <Route path="/ai-composer" element={<AIComposer />} />
+                    <Route path="/campaigns" element={<CampaignPlanner />} />
                 </Route>
 
                 {/* Fallback for unknown routes */}

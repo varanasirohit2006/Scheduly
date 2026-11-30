@@ -1,6 +1,5 @@
 import { Post } from "../models/Post.js";
-import { Account } from "../models/Account.js";
-import zernio from "./zernio.js";
+import { publishToZernio, resolveConnectedZernioPlatforms } from "../utils/postHelpers.js";
 
 let isProcessing = false;
 
@@ -17,7 +16,7 @@ async function processDuePosts() {
             const post = await Post.findOneAndUpdate(
                 { status: "scheduled", scheduledFor: { $lte: now } },
                 { $set: { status: "publishing" } },
-                { returnDocument: 'after' }
+                { returnDocument: "after" }
             );
             if (!post) break;
             duePosts.push(post);
@@ -29,20 +28,10 @@ async function processDuePosts() {
 
         for (const post of duePosts) {
             try {
-                const platforms = post.platforms;
-
-                const connectedAccounts = await Account.find({
-                    user: post.user,
-                    platform: { $in: platforms },
-                    status: "connected",
-                });
-
-                const zernioPlatforms = connectedAccounts
-                    .filter((acc) => Boolean(acc.zernioAccountId))
-                    .map((acc) => ({
-                        platform: acc.platform.toLowerCase(),
-                        accountId: acc.zernioAccountId,
-                    }));
+                const { zernioPlatforms } = await resolveConnectedZernioPlatforms(
+                    post.user,
+                    post.platforms
+                );
 
                 if (zernioPlatforms.length === 0) {
                     console.error(`[Scheduler] No connected accounts for post ${post._id}`);
@@ -51,36 +40,19 @@ async function processDuePosts() {
                     continue;
                 }
 
-                const mediaItems: any[] = [];
-                if (post.mediaUrl && post.mediaType) {
-                    mediaItems.push({
-                        type: post.mediaType,
-                        url: post.mediaUrl,
-                    });
-                }
-
-                const zernioPayload: any = {
+                const zernioPostId = await publishToZernio({
                     content: post.content,
-                    platforms: zernioPlatforms,
-                    publishNow: true,
-                };
-
-                if (mediaItems.length > 0) {
-                    zernioPayload.mediaItems = mediaItems;
-                }
-
-                const zernioResult = await zernio.posts.createPost({
-                    body: zernioPayload,
+                    zernioPlatforms,
+                    platformContents: post.platformContents,
+                    mediaUrl: post.mediaUrl ?? undefined,
+                    mediaType: post.mediaType ?? undefined,
                 });
-
-                const zernioPostData = zernioResult.data as any;
-                const zernioPostId = zernioPostData?.post?._id || zernioPostData?.post?.id || zernioPostData?._id || zernioPostData?.id;
 
                 post.status = "published";
                 post.zernioPostId = zernioPostId;
                 await post.save();
                 console.log(`[Scheduler] Post ${post._id} published successfully!`);
-            } catch (postError: any) {
+            } catch (postError: unknown) {
                 console.error(`[Scheduler] Failed to publish post ${post._id}:`, postError);
                 post.status = "failed";
                 await post.save();

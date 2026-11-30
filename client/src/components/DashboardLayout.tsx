@@ -5,6 +5,7 @@ import {
     UserIcon, 
     CalendarIcon, 
     SparklesIcon, 
+    LayersIcon,
     LogOutIcon, 
     MenuIcon, 
     XIcon 
@@ -37,6 +38,7 @@ export default function DashboardLayout() {
         { name: "Accounts", path: "/accounts", icon: UserIcon },
         { name: "Scheduler", path: "/schedule", icon: CalendarIcon },
         { name: "AI Composer", path: "/ai-composer", icon: SparklesIcon },
+        { name: "Campaigns", path: "/campaigns", icon: LayersIcon },
     ];
 
     // Determine header title/subtitle based on path
@@ -50,6 +52,8 @@ export default function DashboardLayout() {
                 return { title: "Post Scheduler", subtitle: "Manage and automate your social presence" };
             case "/ai-composer":
                 return { title: "AI Composer", subtitle: "Manage and automate your social presence" };
+            case "/campaigns":
+                return { title: "Campaign Planner", subtitle: "Turn one topic into a multi-day content plan" };
             default:
                 return { title: "Workspace", subtitle: "Manage and automate your social presence" };
         }
