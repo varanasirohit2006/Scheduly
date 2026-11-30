@@ -1,9 +1,19 @@
 import { Link } from "react-router-dom";
 
 const footerLinks = {
-    Product: ["Features", "How it works", "Pricing", "Changelog"],
-    Company: ["About", "Blog", "Careers", "Press"],
-    Legal: ["Privacy", "Terms", "Security", "Cookies"],
+    Product: [
+        { label: "Features", href: "#features" },
+        { label: "How it works", href: "#how-it-works" },
+        { label: "Pricing", href: "#pricing" },
+    ],
+    Company: [
+        { label: "Home", href: "/" },
+        { label: "Get Started", href: "/login" },
+    ],
+    Legal: [
+        { label: "Privacy", href: "#features" },
+        { label: "Terms", href: "#pricing" },
+    ],
 };
 
 export default function Footer() {
@@ -15,7 +25,7 @@ export default function Footer() {
                     <div className="lg:col-span-2">
                         <Link to="/" onClick={() => scrollTo(0, 0)} className="inline-flex items-center gap-2 mb-5">
                             <img src="/logo.svg" alt="logo" className="size-6" />
-                            <span className="font-medium font-serif text-xl text-gray-800">Scheduler</span>
+                            <span className="font-medium font-serif text-xl text-gray-800">Scheduly</span>
                         </Link>
                         <p className="text-sm text-gray-500 leading-relaxed max-w-xs">The AI-powered social media scheduler that helps creators and teams grow faster with less effort.</p>
                     </div>
@@ -25,11 +35,17 @@ export default function Footer() {
                         <div key={category}>
                             <div className="text-xs font-semibold uppercase tracking-widest mb-5 text-gray-600">{category}</div>
                             <ul className="space-y-1">
-                                {links.map((link) => (
-                                    <li key={link}>
-                                        <a href="#" className="text-sm text-gray-500 hover:text-gray-900">
-                                            {link}
-                                        </a>
+                                {links.map((item) => (
+                                    <li key={item.label}>
+                                        {item.href.startsWith("/") ? (
+                                            <Link to={item.href} className="text-sm text-gray-500 hover:text-gray-900">
+                                                {item.label}
+                                            </Link>
+                                        ) : (
+                                            <a href={item.href} className="text-sm text-gray-500 hover:text-gray-900">
+                                                {item.label}
+                                            </a>
+                                        )}
                                     </li>
                                 ))}
                             </ul>
@@ -39,13 +55,13 @@ export default function Footer() {
 
                 {/* Bottom bar */}
                 <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-8" style={{ borderTop: "1px solid rgba(0,0,0,0.07)" }}>
-                    <p className="text-xs text-gray-400">© {new Date().getFullYear()} Scheduler. All rights reserved.</p>
+                    <p className="text-xs text-gray-400">© {new Date().getFullYear()} Scheduly. All rights reserved.</p>
                     <div className="flex items-center gap-6">
-                        <a href="#" className="text-xs text-gray-400 hover:text-gray-700">
-                            Privacy Policy
+                        <a href="#features" className="text-xs text-gray-400 hover:text-gray-700">
+                            Features
                         </a>
-                        <a href="#" className="text-xs text-gray-400 hover:text-gray-700">
-                            Terms of Service
+                        <a href="#pricing" className="text-xs text-gray-400 hover:text-gray-700">
+                            Pricing
                         </a>
                         <Link to="/login" className="text-xs text-gray-400 hover:text-gray-700">
                             Sign In

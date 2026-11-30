@@ -1,4 +1,4 @@
-import { Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
 import DashboardLayout from "./components/DashboardLayout";
 import Home from "./pages/Home";
@@ -23,6 +23,9 @@ export default function App() {
                     <Route path="/schedule" element={<Scheduler />} />
                     <Route path="/ai-composer" element={<AIComposer />} />
                 </Route>
+
+                {/* Fallback for unknown routes */}
+                <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
         </AuthProvider>
     );

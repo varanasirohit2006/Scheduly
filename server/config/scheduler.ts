@@ -2,100 +2,102 @@ import { Post } from "../models/Post.js";
 import { Account } from "../models/Account.js";
 import zernio from "./zernio.js";
 
-export const startScheduler = () => {
-    console.log("[Scheduler] Background scheduler initialized. Checking queue every 60 seconds...");
-    
-    setInterval(async () => {
-        try {
-            const now = new Date();
-            console.log(`[Scheduler] Checking for scheduled posts due on or before: ${now.toISOString()}`);
-            
-            // Find posts that are scheduled and whose schedule time is in the past or present
-            const duePosts = await Post.find({
-                status: "scheduled",
-                scheduledFor: { $lte: now }
-            });
+let isProcessing = false;
 
-            if (duePosts.length === 0) {
-                return;
-            }
+async function processDuePosts() {
+    if (isProcessing) return;
+    isProcessing = true;
 
-            console.log(`[Scheduler] Found ${duePosts.length} post(s) due for publishing.`);
+    try {
+        const now = new Date();
 
-            for (const post of duePosts) {
-                try {
-                    console.log(`[Scheduler] Publishing post ID: ${post._id}`);
-                    
-                    // 1. Get platforms
-                    const platforms = post.platforms;
-                    
-                    // 2. Query user's connected accounts
-                    const platformQueries = platforms.map((p: string) => {
-                        const lower = p.toLowerCase();
-                        if (lower === "facebook") return "Facebook";
-                        return lower;
-                    });
+        // Atomically find and mark due posts as "publishing" to prevent double-processing
+        const duePosts = [];
+        while (true) {
+            const post = await Post.findOneAndUpdate(
+                { status: "scheduled", scheduledFor: { $lte: now } },
+                { $set: { status: "publishing" } },
+                { returnDocument: 'after' }
+            );
+            if (!post) break;
+            duePosts.push(post);
+        }
 
-                    const connectedAccounts = await Account.find({
-                        user: post.user,
-                        platform: { $in: platformQueries },
-                        status: "connected",
-                    } as any);
+        if (duePosts.length === 0) return;
 
-                    const zernioPlatforms = connectedAccounts.map((acc) => ({
+        console.log(`[Scheduler] Found ${duePosts.length} post(s) due for publishing.`);
+
+        for (const post of duePosts) {
+            try {
+                const platforms = post.platforms;
+
+                const connectedAccounts = await Account.find({
+                    user: post.user,
+                    platform: { $in: platforms },
+                    status: "connected",
+                });
+
+                const zernioPlatforms = connectedAccounts
+                    .filter((acc) => Boolean(acc.zernioAccountId))
+                    .map((acc) => ({
                         platform: acc.platform.toLowerCase(),
                         accountId: acc.zernioAccountId,
                     }));
 
-                    if (zernioPlatforms.length === 0) {
-                        console.error(`[Scheduler] Error for post ${post._id}: No connected accounts found for selected platforms.`);
-                        post.status = "failed";
-                        await post.save();
-                        continue;
-                    }
-
-                    // 3. Build mediaItems
-                    const mediaItems: any[] = [];
-                    if (post.mediaUrl && post.mediaType) {
-                        mediaItems.push({
-                            type: post.mediaType,
-                            url: post.mediaUrl,
-                        });
-                    }
-
-                    // 4. Build Zernio payload
-                    const zernioPayload: any = {
-                        content: post.content,
-                        platforms: zernioPlatforms,
-                        publishNow: true, // Publish immediately
-                    };
-
-                    if (mediaItems.length > 0) {
-                        zernioPayload.mediaItems = mediaItems;
-                    }
-
-                    console.log(`[Scheduler] Dispatching post ${post._id} to Zernio...`);
-                    const zernioResult = await zernio.posts.createPost({
-                        body: zernioPayload,
-                    });
-
-                    const zernioPostData = zernioResult.data as any;
-                    const zernioPostId = zernioPostData?.post?._id || zernioPostData?.post?.id || zernioPostData?._id || zernioPostData?.id;
-
-                    // 5. Update local post status to published
-                    post.status = "published";
-                    (post as any).zernioPostId = zernioPostId;
-                    await post.save();
-                    console.log(`[Scheduler] Post ${post._id} successfully published to platforms!`);
-
-                } catch (postError: any) {
-                    console.error(`[Scheduler] Failed to publish post ${post._id}:`, postError);
+                if (zernioPlatforms.length === 0) {
+                    console.error(`[Scheduler] No connected accounts for post ${post._id}`);
                     post.status = "failed";
                     await post.save();
+                    continue;
                 }
+
+                const mediaItems: any[] = [];
+                if (post.mediaUrl && post.mediaType) {
+                    mediaItems.push({
+                        type: post.mediaType,
+                        url: post.mediaUrl,
+                    });
+                }
+
+                const zernioPayload: any = {
+                    content: post.content,
+                    platforms: zernioPlatforms,
+                    publishNow: true,
+                };
+
+                if (mediaItems.length > 0) {
+                    zernioPayload.mediaItems = mediaItems;
+                }
+
+                const zernioResult = await zernio.posts.createPost({
+                    body: zernioPayload,
+                });
+
+                const zernioPostData = zernioResult.data as any;
+                const zernioPostId = zernioPostData?.post?._id || zernioPostData?.post?.id || zernioPostData?._id || zernioPostData?.id;
+
+                post.status = "published";
+                post.zernioPostId = zernioPostId;
+                await post.save();
+                console.log(`[Scheduler] Post ${post._id} published successfully!`);
+            } catch (postError: any) {
+                console.error(`[Scheduler] Failed to publish post ${post._id}:`, postError);
+                post.status = "failed";
+                await post.save();
             }
-        } catch (error) {
-            console.error("[Scheduler] Error in background scheduler loop:", error);
         }
-    }, 60000); // 1 minute
+    } catch (error) {
+        console.error("[Scheduler] Error in background scheduler loop:", error);
+    } finally {
+        isProcessing = false;
+    }
+}
+
+export const startScheduler = () => {
+    console.log("[Scheduler] Background scheduler initialized. Checking queue every 60 seconds...");
+
+    // Run immediately on startup to catch any posts that were due while server was down
+    processDuePosts();
+
+    setInterval(processDuePosts, 60000);
 };

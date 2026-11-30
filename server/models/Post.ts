@@ -1,5 +1,3 @@
-
-
 import mongoose from "mongoose";
 
 const postSchema = new mongoose.Schema({
@@ -22,7 +20,7 @@ const postSchema = new mongoose.Schema({
     scheduledFor: { type: Date, required: true },
     status: {
         type: String,
-        enum: ["draft", "scheduled", "published", "failed"],
+        enum: ["draft", "scheduled", "publishing", "published", "failed"],
         default: "scheduled"
     },
     zernioPostId: { type: String },

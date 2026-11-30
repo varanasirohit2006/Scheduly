@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { useLocation } from "react-router-dom";
 import {
     AlertCircleIcon,
@@ -9,7 +9,8 @@ import {
     SendIcon,
     ImageIcon,
     FilmIcon,
-    XIcon
+    XIcon,
+    XCircleIcon
 } from "lucide-react";
 import { api } from "../utils/api";
 import { LinkedInIcon, InstagramIcon, FacebookIcon, TwitterIcon } from "../components/BrandIcons";
@@ -21,25 +22,39 @@ interface Post {
     scheduledFor: string;
     mediaUrl?: string;
     mediaType?: "image" | "video";
-    status: "scheduled" | "published";
+    status: "draft" | "scheduled" | "publishing" | "published" | "failed";
     createdAt: string;
+}
+
+const PLATFORM_CHAR_LIMITS: Record<string, number> = {
+    twitter: 280,
+    instagram: 2200,
+    linkedin: 3000,
+    facebook: 63206,
+};
+
+interface LocationPrefill {
+    content?: string;
+    mediaUrl?: string;
+    mediaType?: "image" | "video" | "";
 }
 
 export default function Scheduler() {
     const location = useLocation();
+    const prefill = (location.state as LocationPrefill | null) || null;
     const fileInputRef = useRef<HTMLInputElement>(null);
 
-    // Form States
-    const [content, setContent] = useState("");
+    // Form States (lazily initialized from AI Composer navigation state if present)
+    const [content, setContent] = useState(() => prefill?.content || "");
     const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([]);
     const [date, setDate] = useState("");
     const [time, setTime] = useState("");
 
     // Media States (supports either uploaded file OR prefilled AI URL)
     const [mediaFile, setMediaFile] = useState<File | null>(null);
-    const [mediaUrl, setMediaUrl] = useState("");
-    const [mediaType, setMediaType] = useState<"image" | "video" | "">("");
-    const [mediaPreview, setMediaPreview] = useState("");
+    const [mediaUrl, setMediaUrl] = useState(() => prefill?.mediaUrl || "");
+    const [mediaType, setMediaType] = useState<"image" | "video" | "">(() => prefill?.mediaType || "");
+    const [mediaPreview, setMediaPreview] = useState(() => prefill?.mediaUrl || "");
 
     // App Data States
     const [posts, setPosts] = useState<Post[]>([]);
@@ -55,40 +70,45 @@ export default function Scheduler() {
         { id: "instagram", name: "Instagram", icon: InstagramIcon, color: "hover:text-[#e1306c]" },
     ];
 
-    // Fetch posts list
-    async function fetchPosts() {
+    // Dynamic character limit based on selected platforms
+    const activeCharLimit = selectedPlatforms.length > 0
+        ? Math.min(...selectedPlatforms.map(p => PLATFORM_CHAR_LIMITS[p] ?? 3000))
+        : 3000;
+    const isOverLimit = content.length > activeCharLimit;
+
+    // Today's local date in YYYY-MM-DD for min attribute on date picker
+    const todayLocal = new Date().toLocaleDateString("en-CA");
+
+    const fetchPosts = useCallback(async (signal?: AbortSignal) => {
         try {
-            const data = await api.get("/posts");
+            const data = await api.get<{ posts?: Post[] } | Post[]>("/posts", signal ? { signal } : undefined);
             const fetched = Array.isArray(data) ? data : data?.posts || [];
             setPosts(fetched);
-        } catch (err: any) {
+        } catch (err: unknown) {
+            if (err instanceof Error && err.name === "AbortError") return;
             console.error("Error fetching posts:", err);
             setError("Could not load scheduled posts.");
         } finally {
             setLoading(false);
         }
-    }
-
-    // Prefill form if navigating from AI Composer
-    useEffect(() => {
-        if (location.state) {
-            if (location.state.content) setContent(location.state.content);
-            if (location.state.mediaUrl) {
-                setMediaUrl(location.state.mediaUrl);
-                setMediaPreview(location.state.mediaUrl);
-            }
-            if (location.state.mediaType) setMediaType(location.state.mediaType);
-        }
-        fetchPosts();
-    }, [location.state]);
-
-    // Polling interval to automatically update post states in the UI
-    useEffect(() => {
-        const interval = setInterval(() => {
-            fetchPosts();
-        }, 10000); // 10 seconds
-        return () => clearInterval(interval);
     }, []);
+
+    // Fetch posts on mount + poll every 10 seconds with cleanup
+    useEffect(() => {
+        const controller = new AbortController();
+        void (async () => {
+            await fetchPosts(controller.signal);
+        })();
+
+        const interval = setInterval(() => {
+            void fetchPosts(controller.signal);
+        }, 10000);
+
+        return () => {
+            controller.abort();
+            clearInterval(interval);
+        };
+    }, [fetchPosts]);
 
     // Handle platform toggle selection
     const togglePlatform = (id: string) => {
@@ -102,7 +122,7 @@ export default function Scheduler() {
         const file = e.target.files?.[0];
         if (file) {
             setMediaFile(file);
-            setMediaUrl(""); // Clear any pre-filled AI URL
+            setMediaUrl("");
 
             const isVideo = file.type.startsWith("video/");
             setMediaType(isVideo ? "video" : "image");
@@ -140,34 +160,48 @@ export default function Scheduler() {
             return;
         }
 
+        if (isOverLimit) {
+            setError(`Post exceeds the ${activeCharLimit}-character limit for the selected platform(s).`);
+            return;
+        }
+
         if (!date || !time) {
             setError("Please select both a date and time for scheduling.");
+            return;
+        }
+
+        const parsedDate = new Date(`${date}T${time}`);
+        if (Number.isNaN(parsedDate.getTime())) {
+            setError("The selected date or time is invalid.");
             return;
         }
 
         setSubmitting(true);
 
         try {
-            // Combine date & time into ISO string
-            const scheduledDateTime = new Date(`${date}T${time}`).toISOString();
+            const scheduledDateTime = parsedDate.toISOString();
 
-            // Build multipart form data for potential media files
             const formData = new FormData();
             formData.append("content", content);
             formData.append("platforms", JSON.stringify(selectedPlatforms));
             formData.append("scheduledFor", scheduledDateTime);
-            formData.append("status", "scheduled");
 
             if (mediaFile) {
                 formData.append("media", mediaFile);
             } else if (mediaUrl) {
                 formData.append("mediaUrl", mediaUrl);
-                formData.append("mediaType", mediaType);
+                if (mediaType) {
+                    formData.append("mediaType", mediaType);
+                }
             }
 
-            await api.post("/posts", formData);
+            const result = await api.post<{ status?: string }>("/posts", formData);
 
-            setSuccessMsg("Post scheduled successfully!");
+            if (result?.status === "published") {
+                setSuccessMsg("Post published immediately!");
+            } else {
+                setSuccessMsg("Post scheduled successfully!");
+            }
 
             // Reset form
             setContent("");
@@ -176,11 +210,11 @@ export default function Scheduler() {
             setTime("");
             clearMedia();
 
-            // Re-fetch posts
             fetchPosts();
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error("Error scheduling post:", err);
-            setError(err?.message || "Failed to schedule the post.");
+            const message = err instanceof Error ? err.message : "Failed to schedule the post.";
+            setError(message);
         } finally {
             setSubmitting(false);
         }
@@ -195,8 +229,9 @@ export default function Scheduler() {
         return <AlertCircleIcon className="size-4" />;
     };
 
-    const upcomingPosts = posts.filter(p => p.status === "scheduled");
+    const upcomingPosts = posts.filter(p => p.status === "scheduled" || p.status === "publishing");
     const publishedPosts = posts.filter(p => p.status === "published");
+    const failedPosts = posts.filter(p => p.status === "failed");
 
     if (loading) {
         return (
@@ -266,13 +301,21 @@ export default function Scheduler() {
                                     value={content}
                                     onChange={(e) => setContent(e.target.value)}
                                     placeholder="What do you want to share today?"
-                                    className="w-full h-36 p-4 bg-slate-50 border border-slate-200 rounded-xl outline-indigo-500 resize-none placeholder-slate-400 leading-relaxed"
-                                    maxLength={280}
+                                    className={`w-full h-36 p-4 pb-8 bg-slate-50 border rounded-xl outline-indigo-500 resize-none placeholder-slate-400 leading-relaxed ${
+                                        isOverLimit ? "border-rose-300 focus:outline-rose-500" : "border-slate-200"
+                                    }`}
                                 />
-                                <div className="absolute bottom-3 right-3 text-xs text-slate-400 tabular-nums">
-                                    {content.length}/280
+                                <div className={`absolute bottom-3 right-3 text-xs tabular-nums ${
+                                    isOverLimit ? "text-rose-600 font-semibold" : "text-slate-400"
+                                }`}>
+                                    {content.length}/{activeCharLimit}
                                 </div>
                             </div>
+                            {isOverLimit && (
+                                <p className="text-[11px] text-rose-500 mt-1">
+                                    Exceeds limit for {selectedPlatforms.includes("twitter") ? "Twitter/X (280 chars)" : "selected platform"}. Please shorten your post.
+                                </p>
+                            )}
                         </div>
 
                         {/* Media Upload */}
@@ -321,6 +364,7 @@ export default function Scheduler() {
                                     <CalendarIcon className="size-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                                     <input
                                         type="date"
+                                        min={todayLocal}
                                         value={date}
                                         onChange={(e) => setDate(e.target.value)}
                                         className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-indigo-500 text-slate-600 cursor-pointer"
@@ -361,7 +405,7 @@ export default function Scheduler() {
                 </div>
             </div>
 
-            {/* Right Column: Upcoming & Published Lists */}
+            {/* Right Column: Upcoming, Published & Failed Lists */}
             <div className="xl:col-span-6 space-y-6">
 
                 {/* Upcoming List */}
@@ -393,6 +437,11 @@ export default function Scheduler() {
                                             ))}
                                         </div>
                                         <div className="flex items-center gap-2">
+                                            {post.status === "publishing" && (
+                                                <span className="bg-indigo-50 text-indigo-600 px-2 py-0.5 rounded-full text-[9px] font-bold">
+                                                    Publishing...
+                                                </span>
+                                            )}
                                             {post.mediaUrl && (
                                                 <span className="flex items-center gap-1 bg-white border border-slate-100 px-1.5 py-0.5 rounded-md text-[9px] text-slate-400 font-bold">
                                                     {post.mediaType === "video" ? (
@@ -462,6 +511,48 @@ export default function Scheduler() {
                         )}
                     </div>
                 </div>
+
+                {/* Failed List (shown if any posts failed) */}
+                {failedPosts.length > 0 && (
+                    <div className="bg-white rounded-2xl border border-rose-100 p-6 shadow-xs max-h-[460px] flex flex-col">
+                        <div className="flex items-center justify-between mb-5 shrink-0">
+                            <div className="flex items-center gap-2">
+                                <XCircleIcon className="size-4 text-rose-500" />
+                                <h3 className="text-sm font-semibold text-slate-800">Failed</h3>
+                            </div>
+                            <span className="bg-rose-50 text-rose-600 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                                {failedPosts.length}
+                            </span>
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+                            {failedPosts.map((post) => (
+                                <div key={post._id} className="p-4 bg-rose-50/30 border border-rose-100 rounded-xl space-y-2.5">
+                                    <div className="flex items-center justify-between">
+                                        <div className="flex items-center gap-1.5">
+                                            {post.platforms.map((plat) => (
+                                                <div key={plat} className="p-1 bg-white border border-slate-100 rounded-md shadow-2xs">
+                                                    {getPlatformIcon(plat)}
+                                                </div>
+                                            ))}
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <span className="bg-rose-50 text-rose-600 px-2 py-0.5 rounded-full text-[9px] font-bold border border-rose-100">
+                                                Failed
+                                            </span>
+                                            <span className="text-[10px] text-slate-400 font-medium">
+                                                {new Date(post.scheduledFor).toLocaleString()}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <p className="text-xs text-slate-600 leading-relaxed font-serif line-clamp-2">
+                                        {post.content}
+                                    </p>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
 
             </div>
         </div>

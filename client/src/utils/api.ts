@@ -1,9 +1,9 @@
-const API_BASE_URL = "http://localhost:3000/api";
+const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:4000/api";
 
-export async function apiRequest(
+export async function apiRequest<T = Record<string, unknown>>(
     endpoint: string,
     options: RequestInit = {}
-): Promise<any> {
+): Promise<T> {
     const token = localStorage.getItem("token");
     const headers = new Headers(options.headers || {});
 
@@ -26,35 +26,48 @@ export async function apiRequest(
     const response = await fetch(`${API_BASE_URL}${endpoint}`, config);
 
     if (response.status === 401) {
-        // Token might be expired or invalid
         localStorage.removeItem("token");
         localStorage.removeItem("user");
+        window.dispatchEvent(new Event("auth:unauthorized"));
         if (window.location.pathname !== "/login" && window.location.pathname !== "/") {
-            window.location.href = "/login";
+            window.location.assign("/login");
         }
         throw new Error("Unauthorized");
     }
 
-    const data = await response.json();
+    const contentType = response.headers.get("content-type") || "";
+    const text = await response.text();
+    let data: Record<string, unknown> | null = null;
 
-    if (!response.ok) {
-        throw new Error(data.message || "Something went wrong");
+    if (text && contentType.includes("application/json")) {
+        try {
+            data = JSON.parse(text) as Record<string, unknown>;
+        } catch {
+            data = null;
+        }
     }
 
-    return data;
+    if (!response.ok) {
+        const message = typeof data?.message === "string"
+            ? data.message
+            : text || response.statusText || "Something went wrong";
+        throw new Error(message);
+    }
+
+    return (data ?? (text ? { message: text } : {})) as T;
 }
 
 export const api = {
-    get: (endpoint: string, options?: RequestInit) =>
-        apiRequest(endpoint, { ...options, method: "GET" }),
-    post: (endpoint: string, body?: any, options?: RequestInit) => {
+    get: <T = Record<string, unknown>>(endpoint: string, options?: RequestInit) =>
+        apiRequest<T>(endpoint, { ...options, method: "GET" }),
+    post: <T = Record<string, unknown>>(endpoint: string, body?: unknown, options?: RequestInit) => {
         const isFormData = body instanceof FormData;
-        return apiRequest(endpoint, {
+        return apiRequest<T>(endpoint, {
             ...options,
             method: "POST",
-            body: isFormData ? body : JSON.stringify(body),
+            body: isFormData ? (body as FormData) : JSON.stringify(body),
         });
     },
-    delete: (endpoint: string, options?: RequestInit) =>
-        apiRequest(endpoint, { ...options, method: "DELETE" }),
+    delete: <T = Record<string, unknown>>(endpoint: string, options?: RequestInit) =>
+        apiRequest<T>(endpoint, { ...options, method: "DELETE" }),
 };

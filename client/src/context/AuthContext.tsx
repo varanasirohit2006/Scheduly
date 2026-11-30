@@ -7,6 +7,14 @@ interface User {
     email: string;
 }
 
+interface AuthResponse {
+    _id: string;
+    username?: string;
+    name?: string;
+    email: string;
+    token: string;
+}
+
 interface AuthContextType {
     user: User | null;
     token: string | null;
@@ -18,59 +26,42 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    const [user, setUser] = useState<User | null>(null);
-    const [token, setToken] = useState<string | null>(null);
-    const [loading, setLoading] = useState(true);
+function isJwtExpired(token: string): boolean {
+    try {
+        const parts = token.split(".");
+        if (parts.length !== 3) return true;
+        const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+        if (!payload.exp) return false;
+        return Date.now() >= payload.exp * 1000;
+    } catch {
+        return true;
+    }
+}
 
-    useEffect(() => {
-        const storedToken = localStorage.getItem("token");
-        const storedUser = localStorage.getItem("user");
+function loadStoredAuth(): { token: string | null; user: User | null } {
+    const storedToken = localStorage.getItem("token");
+    const storedUser = localStorage.getItem("user");
 
-        if (storedToken && storedUser) {
-            setToken(storedToken);
-            try {
-                setUser(JSON.parse(storedUser));
-            } catch (e) {
-                console.error("Error parsing stored user", e);
+    if (storedToken && storedUser && !isJwtExpired(storedToken)) {
+        try {
+            const parsed = JSON.parse(storedUser) as User;
+            if (parsed && parsed._id) {
+                return { token: storedToken, user: parsed };
             }
+        } catch (e) {
+            console.error("Error parsing stored user", e);
         }
-        setLoading(false);
-    }, []);
+    }
 
-    const login = async (email: string, password: string) => {
-        try {
-            const data = await api.post("/auth/login", { email, password });
-            const loggedUser = {
-                _id: data._id,
-                username: data.username,
-                email: data.email,
-            };
-            setToken(data.token);
-            setUser(loggedUser);
-            localStorage.setItem("token", data.token);
-            localStorage.setItem("user", JSON.stringify(loggedUser));
-        } catch (error) {
-            throw error;
-        }
-    };
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+    return { token: null, user: null };
+}
 
-    const register = async (username: string, email: string, password: string) => {
-        try {
-            const data = await api.post("/auth/register", { username, email, password });
-            const loggedUser = {
-                _id: data._id || "", // Fallback if _id isn't returned
-                username: data.name || username,
-                email: data.email,
-            };
-            setToken(data.token);
-            setUser(loggedUser);
-            localStorage.setItem("token", data.token);
-            localStorage.setItem("user", JSON.stringify(loggedUser));
-        } catch (error) {
-            throw error;
-        }
-    };
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+    const [initialAuth] = useState(loadStoredAuth);
+    const [user, setUser] = useState<User | null>(initialAuth.user);
+    const [token, setToken] = useState<string | null>(initialAuth.token);
 
     const logout = () => {
         setToken(null);
@@ -79,13 +70,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localStorage.removeItem("user");
     };
 
+    useEffect(() => {
+        const handleUnauthorized = () => {
+            setToken(null);
+            setUser(null);
+        };
+        window.addEventListener("auth:unauthorized", handleUnauthorized);
+        return () => window.removeEventListener("auth:unauthorized", handleUnauthorized);
+    }, []);
+
+    const login = async (email: string, password: string) => {
+        const data = await api.post<AuthResponse>("/auth/login", { email, password });
+        const loggedUser: User = {
+            _id: data._id,
+            username: data.username || "",
+            email: data.email,
+        };
+        setToken(data.token);
+        setUser(loggedUser);
+        localStorage.setItem("token", data.token);
+        localStorage.setItem("user", JSON.stringify(loggedUser));
+    };
+
+    const register = async (username: string, email: string, password: string) => {
+        const data = await api.post<AuthResponse>("/auth/register", { username, email, password });
+        const loggedUser: User = {
+            _id: data._id || "",
+            username: data.username || data.name || username,
+            email: data.email,
+        };
+        setToken(data.token);
+        setUser(loggedUser);
+        localStorage.setItem("token", data.token);
+        localStorage.setItem("user", JSON.stringify(loggedUser));
+    };
+
     return (
-        <AuthContext.Provider value={{ user, token, loading, login, register, logout }}>
+        <AuthContext.Provider value={{ user, token, loading: false, login, register, logout }}>
             {children}
         </AuthContext.Provider>
     );
 };
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => {
     const context = useContext(AuthContext);
     if (context === undefined) {

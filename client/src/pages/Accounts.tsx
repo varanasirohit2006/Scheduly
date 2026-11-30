@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
-import { 
-    AlertCircleIcon, 
-    CheckCircle2Icon, 
-    RefreshCwIcon, 
-    Trash2Icon, 
+import { useEffect, useState, useRef } from "react";
+import {
+    AlertCircleIcon,
+    CheckCircle2Icon,
+    RefreshCwIcon,
+    Trash2Icon,
     PlusIcon
 } from "lucide-react";
 import { api } from "../utils/api";
@@ -17,14 +17,47 @@ interface Account {
     status: string;
 }
 
+function getInitialCallbackAlerts(): { error: string | null; success: string | null } {
+    const params = new URLSearchParams(window.location.search);
+    const errorParam = params.get("error");
+    const connectedParam = params.get("connected");
+    const accountIdParam = params.get("accountId");
+    const usernameParam = params.get("username");
+    const pendingDataToken = params.get("pendingDataToken");
+
+    if (errorParam) {
+        return {
+            error: `Connection error: ${errorParam}. ${params.get("message") || ""}`,
+            success: null,
+        };
+    }
+    if (connectedParam) {
+        return {
+            error: null,
+            success: `Successfully linked ${connectedParam} account: @${usernameParam || accountIdParam || "account"}`,
+        };
+    }
+    if (pendingDataToken) {
+        return {
+            error: null,
+            success: "OAuth login completed. Syncing your connected accounts now.",
+        };
+    }
+    return { error: null, success: null };
+}
+
 export default function Accounts() {
+    const [initialAlerts] = useState(getInitialCallbackAlerts);
     const [accounts, setAccounts] = useState<Account[]>([]);
     const [loading, setLoading] = useState(true);
     const [syncing, setSyncing] = useState(false);
     const [connectingPlatform, setConnectingPlatform] = useState<string | null>(null);
     const [showPlatformDropdown, setShowPlatformDropdown] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [successMsg, setSuccessMsg] = useState<string | null>(null);
+    const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
+    const [error, setError] = useState<string | null>(initialAlerts.error);
+    const [successMsg, setSuccessMsg] = useState<string | null>(initialAlerts.success);
+
+    const dropdownRef = useRef<HTMLDivElement>(null);
 
     const platformsList = [
         { id: "linkedin", name: "LinkedIn", icon: LinkedInIcon, color: "text-[#0a66c2]" },
@@ -35,12 +68,12 @@ export default function Accounts() {
 
     async function fetchAccounts() {
         try {
-            const data = await api.get("/accounts");
-            const fetched = Array.isArray(data) 
-                ? data 
+            const data = await api.get<{ Accounts?: Account[]; accounts?: Account[] } | Account[]>("/accounts");
+            const fetched = Array.isArray(data)
+                ? data
                 : data?.Accounts || data?.accounts || [];
             setAccounts(fetched);
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error("Error fetching accounts:", err);
             setError("Could not load connected social accounts.");
         } finally {
@@ -48,32 +81,46 @@ export default function Accounts() {
         }
     }
 
+    // Close dropdown on outside click or Escape
     useEffect(() => {
-        const params = new URLSearchParams(window.location.search);
-        const errorParam = params.get("error");
-        const connectedParam = params.get("connected");
-        const accountIdParam = params.get("accountId");
-        const usernameParam = params.get("username");
-        const pendingDataToken = params.get("pendingDataToken");
+        if (!showPlatformDropdown) return;
 
-        if (errorParam) {
-            setError(`Zernio connection error: ${errorParam}. ${params.get("message") || ""}`);
-        } else if (connectedParam) {
-            setSuccessMsg(`Successfully linked ${connectedParam} account: @${usernameParam || accountIdParam}`);
-        } else if (pendingDataToken) {
-            setSuccessMsg("OAuth login successful. Checking for pending account selection...");
+        const handleClickOutside = (e: MouseEvent) => {
+            if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+                setShowPlatformDropdown(false);
+            }
+        };
+        const handleEscape = (e: KeyboardEvent) => {
+            if (e.key === "Escape") setShowPlatformDropdown(false);
+        };
+
+        document.addEventListener("mousedown", handleClickOutside);
+        document.addEventListener("keydown", handleEscape);
+        return () => {
+            document.removeEventListener("mousedown", handleClickOutside);
+            document.removeEventListener("keydown", handleEscape);
+        };
+    }, [showPlatformDropdown]);
+
+    useEffect(() => {
+        // Clean OAuth callback params from browser URL so sensitive tokens aren't left in URL bar
+        if (window.location.search) {
+            window.history.replaceState({}, document.title, window.location.pathname);
         }
 
-        async function syncAndFetch() {
+        let active = true;
+        (async () => {
             try {
-                // Auto-sync accounts from Zernio on load
                 await api.get("/oauth/sync");
             } catch (err) {
                 console.error("Auto-sync on mount failed:", err);
             }
-            await fetchAccounts();
-        }
-        syncAndFetch();
+            if (active) {
+                await fetchAccounts();
+            }
+        })();
+
+        return () => { active = false; };
     }, []);
 
     const handleSync = async () => {
@@ -82,11 +129,12 @@ export default function Accounts() {
         setSuccessMsg(null);
         try {
             await api.get("/oauth/sync");
+            await fetchAccounts();
             setSuccessMsg("Synced successfully! Connected accounts updated.");
-            fetchAccounts();
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error("Error syncing accounts:", err);
-            setError(err?.message || "Failed to sync accounts from social provider.");
+            const message = err instanceof Error ? err.message : "Failed to sync accounts from social provider.";
+            setError(message);
         } finally {
             setSyncing(false);
         }
@@ -97,16 +145,16 @@ export default function Accounts() {
         setError(null);
         setSuccessMsg(null);
         try {
-            // Generates connection OAuth url for Zernio and redirects user
-            const data = await api.get(`/oauth/${platformId}/url`);
+            const data = await api.get<{ url?: string }>(`/oauth/${platformId}/url`);
             if (data?.url) {
-                window.location.href = data.url;
+                window.location.assign(data.url);
             } else {
                 throw new Error("No authorization URL returned from server.");
             }
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error("Error connecting account:", err);
-            setError(err?.message || `Failed to generate auth link for ${platformId}.`);
+            const message = err instanceof Error ? err.message : `Failed to generate auth link for ${platformId}.`;
+            setError(message);
             setConnectingPlatform(null);
         }
     };
@@ -119,9 +167,10 @@ export default function Accounts() {
             await api.delete(`/accounts/${id}`);
             setSuccessMsg("Account disconnected successfully.");
             setAccounts(prev => prev.filter(acc => acc._id !== id));
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error("Error deleting account:", err);
-            setError(err?.message || "Failed to disconnect account.");
+            const message = err instanceof Error ? err.message : "Failed to disconnect account.";
+            setError(message);
         }
     };
 
@@ -133,6 +182,11 @@ export default function Accounts() {
         }
         return <AlertCircleIcon className="size-5 text-slate-400" />;
     };
+
+    const connectedAccounts = accounts.filter(acc => acc.status?.toLowerCase() === "connected");
+    const uniqueConnectedPlatformsCount = new Set(
+        connectedAccounts.map(acc => acc.platform.toLowerCase())
+    ).size;
 
     if (loading) {
         return (
@@ -152,10 +206,10 @@ export default function Accounts() {
                 <div>
                     <h3 className="text-lg font-semibold text-slate-800">Connected Accounts</h3>
                     <p className="text-slate-400 text-xs mt-1">
-                        {accounts.length} of 4 platforms connected
+                        {uniqueConnectedPlatformsCount} of 4 platforms connected ({connectedAccounts.length} total accounts)
                     </p>
                 </div>
-                
+
                 <div className="flex items-center gap-2.5 relative">
                     <button
                         onClick={handleSync}
@@ -166,7 +220,7 @@ export default function Accounts() {
                         <span>{syncing ? "Syncing..." : "Sync Accounts"}</span>
                     </button>
 
-                    <div className="relative">
+                    <div className="relative" ref={dropdownRef}>
                         <button
                             onClick={() => setShowPlatformDropdown(!showPlatformDropdown)}
                             disabled={connectingPlatform !== null}
@@ -202,14 +256,6 @@ export default function Accounts() {
                 </div>
             </div>
 
-            {/* URL Parameter Diagnostics Box */}
-            {window.location.search && (
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl text-xs space-y-1.5 font-mono text-slate-600">
-                    <p className="font-bold text-slate-800">OAuth Callback Diagnostics:</p>
-                    <p>Query String: {window.location.search}</p>
-                </div>
-            )}
-
             {/* Error and Success Alerts */}
             {error && (
                 <div className="p-4 bg-red-50 border border-red-100 text-red-600 rounded-2xl flex items-start gap-2.5 text-sm">
@@ -242,52 +288,67 @@ export default function Accounts() {
                 </div>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    {accounts.map((acc) => (
-                        <div 
-                            key={acc._id}
-                            className="bg-white rounded-2xl border border-slate-100 p-5 flex items-center justify-between shadow-xs hover:shadow-md hover:border-slate-200/60 transition-all duration-200"
-                        >
-                            <div className="flex items-center gap-4 min-w-0">
-                                <div className="size-11 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-center shrink-0">
-                                    {acc.avatarUrl ? (
-                                        <img 
-                                            src={acc.avatarUrl} 
-                                            alt={acc.handle} 
-                                            className="size-full rounded-xl object-cover"
-                                            onError={(e) => {
-                                                // Fallback to platform icon if image fails
-                                                (e.target as HTMLElement).style.display = "none";
-                                            }}
-                                        />
-                                    ) : null}
-                                    {getPlatformIcon(acc.platform)}
-                                </div>
-                                <div className="min-w-0">
-                                    <h4 className="text-sm font-semibold text-slate-800 truncate">
-                                        @{acc.handle}
-                                    </h4>
-                                    <p className="text-xs text-slate-400 capitalize mt-0.5">
-                                        {acc.platform}
-                                    </p>
-                                </div>
-                            </div>
+                    {accounts.map((acc) => {
+                        const showAvatar = Boolean(acc.avatarUrl && !failedAvatars[acc._id]);
+                        const isConnected = acc.status?.toLowerCase() === "connected";
 
-                            <div className="flex items-center gap-3">
-                                <div className="flex items-center gap-1.5 bg-emerald-50 text-emerald-600 px-2.5 py-1 rounded-full text-[10px] font-semibold border border-emerald-100/50">
-                                    <CheckCircle2Icon className="size-3" />
-                                    <span>Connected</span>
+                        return (
+                            <div
+                                key={acc._id}
+                                className="bg-white rounded-2xl border border-slate-100 p-5 flex items-center justify-between shadow-xs hover:shadow-md hover:border-slate-200/60 transition-all duration-200"
+                            >
+                                <div className="flex items-center gap-4 min-w-0">
+                                    <div className="relative size-11 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-center shrink-0">
+                                        {showAvatar ? (
+                                            <>
+                                                <img
+                                                    src={acc.avatarUrl}
+                                                    alt={acc.handle}
+                                                    className="size-full rounded-xl object-cover"
+                                                    onError={() => setFailedAvatars(prev => ({ ...prev, [acc._id]: true }))}
+                                                />
+                                                <span className="absolute -bottom-1 -right-1 bg-white rounded-full p-0.5 shadow-xs border border-slate-100">
+                                                    {getPlatformIcon(acc.platform)}
+                                                </span>
+                                            </>
+                                        ) : (
+                                            getPlatformIcon(acc.platform)
+                                        )}
+                                    </div>
+                                    <div className="min-w-0">
+                                        <h4 className="text-sm font-semibold text-slate-800 truncate">
+                                            @{acc.handle}
+                                        </h4>
+                                        <p className="text-xs text-slate-400 capitalize mt-0.5">
+                                            {acc.platform}
+                                        </p>
+                                    </div>
                                 </div>
-                                
-                                <button
-                                    onClick={() => handleDelete(acc._id)}
-                                    className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all cursor-pointer border border-transparent hover:border-rose-100"
-                                    title="Disconnect Account"
-                                >
-                                    <Trash2Icon className="size-4" />
-                                </button>
+
+                                <div className="flex items-center gap-3">
+                                    {isConnected ? (
+                                        <div className="flex items-center gap-1.5 bg-emerald-50 text-emerald-600 px-2.5 py-1 rounded-full text-[10px] font-semibold border border-emerald-100/50">
+                                            <CheckCircle2Icon className="size-3" />
+                                            <span>Connected</span>
+                                        </div>
+                                    ) : (
+                                        <div className="flex items-center gap-1.5 bg-amber-50 text-amber-600 px-2.5 py-1 rounded-full text-[10px] font-semibold border border-amber-100/50">
+                                            <AlertCircleIcon className="size-3" />
+                                            <span>Disconnected</span>
+                                        </div>
+                                    )}
+
+                                    <button
+                                        onClick={() => handleDelete(acc._id)}
+                                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all cursor-pointer border border-transparent hover:border-rose-100"
+                                        title="Disconnect Account"
+                                    >
+                                        <Trash2Icon className="size-4" />
+                                    </button>
+                                </div>
                             </div>
-                        </div>
-                    ))}
+                        );
+                    })}
                 </div>
             )}
         </div>

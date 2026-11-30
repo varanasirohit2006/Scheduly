@@ -1,4 +1,3 @@
-
 import { GoogleGenAI } from "@google/genai";
 import { AuthRequest } from "../middleware/authmiddleware.js";
 import { Response } from 'express';
@@ -7,25 +6,26 @@ import { Post } from "../models/Post.js";
 import { Account } from "../models/Account.js";
 import zernio from "../config/zernio.js";
 import cloudinary from "../config/cloudinary.js";
+import { isValidPlatform, Platform } from "../utils/platforms.js";
 
 // Helper: Generate image URL via Pollinations.ai (free, no API key needed)
 const generateImageUrl = (prompt: string): string => {
-    const encoded = encodeURIComponent(prompt);
+    // Truncate prompt to avoid URL length issues
+    const truncated = prompt.length > 500 ? prompt.substring(0, 500) : prompt;
+    const encoded = encodeURIComponent(truncated);
     return `https://image.pollinations.ai/prompt/${encoded}?width=1024&height=1024&nologo=true`;
 };
 
 // POST /api/posts/generate
-// Generate AI social media content + image from a prompt
 export const generatePost = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const { prompt, tone, generateImage } = req.body;
 
-        if (!prompt) {
+        if (!prompt || !prompt.trim()) {
             res.status(400).json({ message: "Prompt is required" });
             return;
         }
 
-        // --- Generate text content via Gemini ---
         const apikey = process.env.GEMINI_API_KEY;
         if (!apikey) {
             res.status(500).json({ message: "Gemini API key is missing. Please add GEMINI_API_KEY to .env file" });
@@ -40,7 +40,11 @@ export const generatePost = async (req: AuthRequest, res: Response): Promise<voi
 
         const content = response.text || "";
 
-        // --- Generate image via Pollinations.ai (free) ---
+        if (!content.trim()) {
+            res.status(500).json({ message: "AI returned empty content. Please try again with a different prompt." });
+            return;
+        }
+
         let mediaUrl: string | undefined;
         let mediaType: "image" | "video" | undefined;
 
@@ -50,7 +54,6 @@ export const generatePost = async (req: AuthRequest, res: Response): Promise<voi
             mediaType = "image";
         }
 
-        // --- Save to Generation collection ---
         const generation = await Generation.create({
             user: req.user._id,
             prompt,
@@ -64,21 +67,17 @@ export const generatePost = async (req: AuthRequest, res: Response): Promise<voi
             message: "Post generated successfully",
             generation,
         });
-
     } catch (error: any) {
         console.error("Error generating post:", error);
         res.status(500).json({ message: error?.message || "Failed to generate post" });
     }
 };
 
-
 // GET /api/posts/generations
-// Get all AI generations for the authenticated user
 export const getGenerations = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const generations = await Generation.find({ user: req.user._id })
             .sort({ createdAt: -1 });
-
         res.json({ generations });
     } catch (error: any) {
         console.error("Error fetching generations:", error);
@@ -86,14 +85,11 @@ export const getGenerations = async (req: AuthRequest, res: Response): Promise<v
     }
 };
 
-
 // GET /api/posts/
-// Get all posts for the authenticated user
 export const getPosts = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const posts = await Post.find({ user: req.user._id })
             .sort({ createdAt: -1 });
-
         res.json({ posts });
     } catch (error: any) {
         console.error("Error fetching posts:", error);
@@ -101,25 +97,56 @@ export const getPosts = async (req: AuthRequest, res: Response): Promise<void> =
     }
 };
 
-
 // POST /api/posts
-// Schedule a post — supports file upload via multer + Cloudinary
 export const schedulePost = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-        const { content, platforms, scheduledFor, status } = req.body;
+        const { content, platforms, scheduledFor } = req.body;
 
-        // Parse platforms if it comes as a stringified array from FormData
+        // Validate content
+        if (!content || !content.trim()) {
+            res.status(400).json({ message: "Post content is required" });
+            return;
+        }
+
+        // Parse platforms
         let parsedPlatforms = platforms;
         if (typeof platforms === "string") {
             try {
                 parsedPlatforms = JSON.parse(platforms);
             } catch (e) {
-                parsedPlatforms = platforms.split(",");
+                parsedPlatforms = platforms.split(",").map((p: string) => p.trim()).filter(Boolean);
             }
+        }
+
+        if (!Array.isArray(parsedPlatforms) || parsedPlatforms.length === 0) {
+            res.status(400).json({ message: "At least one platform is required" });
+            return;
+        }
+
+        const rawPlatforms: string[] = Array.from(
+            new Set(parsedPlatforms.map((p: any) => String(p).toLowerCase().trim()).filter(Boolean))
+        );
+        const invalidPlatforms = rawPlatforms.filter((p) => !isValidPlatform(p));
+        if (invalidPlatforms.length > 0) {
+            res.status(400).json({ message: `Unsupported platform(s): ${invalidPlatforms.join(", ")}` });
+            return;
+        }
+        const normalizedPlatforms: Platform[] = rawPlatforms.filter(isValidPlatform);
+
+        // Validate scheduledFor
+        const scheduleDate = new Date(scheduledFor);
+        if (!scheduledFor || isNaN(scheduleDate.getTime())) {
+            res.status(400).json({ message: "Invalid schedule date" });
+            return;
         }
 
         let mediaUrl: string | undefined = req.body.mediaUrl;
         let mediaType: "image" | "video" | undefined = req.body.mediaType;
+
+        // Sanitize empty mediaType
+        if (mediaType && !["image", "video"].includes(mediaType)) {
+            mediaType = undefined;
+        }
 
         // If a file was uploaded via multer, upload it to Cloudinary
         if (req.file) {
@@ -138,26 +165,32 @@ export const schedulePost = async (req: AuthRequest, res: Response): Promise<voi
             mediaType = result.resource_type === "video" ? "video" : "image";
         }
 
-        // Query the user's connected accounts for the selected platforms
-        const platformQueries = parsedPlatforms.map((p: string) => {
-            const lower = p.toLowerCase();
-            if (lower === "facebook") return "Facebook";
-            return lower;
-        });
-
+        // Query user's connected accounts (all lowercase now)
         const connectedAccounts = await Account.find({
             user: req.user._id,
-            platform: { $in: platformQueries },
+            platform: { $in: normalizedPlatforms },
             status: "connected",
         });
 
-        const zernioPlatforms = connectedAccounts.map((acc) => ({
-            platform: acc.platform.toLowerCase(),
-            accountId: acc.zernioAccountId,
-        }));
+        const connectedPlatformSet = new Set(connectedAccounts.map((acc) => acc.platform.toLowerCase()));
+        const missingPlatforms = normalizedPlatforms.filter((p) => !connectedPlatformSet.has(p));
+
+        if (missingPlatforms.length > 0) {
+            res.status(400).json({
+                message: `No connected account found for: ${missingPlatforms.join(", ")}. Please connect these accounts first.`
+            });
+            return;
+        }
+
+        const zernioPlatforms = connectedAccounts
+            .filter((acc) => Boolean(acc.zernioAccountId))
+            .map((acc) => ({
+                platform: acc.platform.toLowerCase(),
+                accountId: acc.zernioAccountId,
+            }));
 
         if (zernioPlatforms.length === 0) {
-            res.status(400).json({ message: "No connected accounts found for the selected platforms. Please connect your accounts first." });
+            res.status(400).json({ message: "No connected accounts with valid provider credentials found for the selected platforms." });
             return;
         }
 
@@ -170,7 +203,7 @@ export const schedulePost = async (req: AuthRequest, res: Response): Promise<voi
         }
 
         const zernioPayload: any = {
-            content,
+            content: content.trim(),
             platforms: zernioPlatforms,
         };
 
@@ -179,31 +212,26 @@ export const schedulePost = async (req: AuthRequest, res: Response): Promise<voi
         }
 
         const now = new Date();
-        const scheduleDate = new Date(scheduledFor);
 
         // If scheduled time is in the past or within 1 minute, publish immediately
         const publishNow = scheduleDate.getTime() <= now.getTime() + 60000;
-        
+
         let zernioPostId: string | undefined;
 
         if (publishNow) {
             zernioPayload.publishNow = true;
-            console.log("[Zernio] Publishing post immediately with payload:", JSON.stringify(zernioPayload, null, 2));
             const zernioResult = await zernio.posts.createPost({
                 body: zernioPayload,
             });
 
             const zernioPostData = zernioResult.data as any;
-            console.log("[Zernio] Post response:", JSON.stringify(zernioPostData, null, 2));
             zernioPostId = zernioPostData?.post?._id || zernioPostData?.post?.id || zernioPostData?._id || zernioPostData?.id;
-        } else {
-            console.log("[Scheduler] Future post detected. Saving locally to schedule queue...");
         }
 
         const post = await Post.create({
             user: req.user._id,
-            content,
-            platforms: parsedPlatforms,
+            content: content.trim(),
+            platforms: normalizedPlatforms,
             mediaUrl,
             mediaType,
             scheduledFor,
@@ -212,9 +240,8 @@ export const schedulePost = async (req: AuthRequest, res: Response): Promise<voi
         });
 
         res.status(201).json(post);
-
     } catch (error: any) {
         console.error("Error scheduling post:", error);
-        res.status(500).json({ message: error?.message?.data?.message || error?.message || "Server error" });
+        res.status(500).json({ message: error?.response?.data?.message || error?.data?.message || error?.message || "Server error" });
     }
 };

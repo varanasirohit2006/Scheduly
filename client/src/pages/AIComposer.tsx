@@ -47,20 +47,38 @@ export default function AIComposer() {
 
     async function fetchGenerations() {
         try {
-            const data = await api.get("/posts/generations");
-            const fetched = Array.isArray(data) 
-                ? data 
+            const data = await api.get<{ generations?: Generation[] } | Generation[]>("/posts/generations");
+            const fetched = Array.isArray(data)
+                ? data
                 : data?.generations || [];
             setGenerations(fetched);
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error("Error fetching generations:", err);
+            const message = err instanceof Error ? err.message : "Failed to load generation history.";
+            setError(message);
         } finally {
             setLoading(false);
         }
     }
 
     useEffect(() => {
-        fetchGenerations();
+        let active = true;
+        api.get<{ generations?: Generation[] } | Generation[]>("/posts/generations")
+            .then((data) => {
+                if (!active) return;
+                const fetched = Array.isArray(data) ? data : data?.generations || [];
+                setGenerations(fetched);
+            })
+            .catch((err: unknown) => {
+                if (!active) return;
+                console.error("Error fetching generations:", err);
+                const message = err instanceof Error ? err.message : "Failed to load generation history.";
+                setError(message);
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+        return () => { active = false; };
     }, []);
 
     const handleGenerate = async (e: React.FormEvent) => {
@@ -72,7 +90,7 @@ export default function AIComposer() {
         setResult(null);
 
         try {
-            const response = await api.post("/posts/generate", {
+            const response = await api.post<{ generation: Generation }>("/posts/generate", {
                 prompt,
                 tone,
                 generateImage,
@@ -83,9 +101,10 @@ export default function AIComposer() {
             
             // Reload history
             fetchGenerations();
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error("Error generating post:", err);
-            setError(err?.message || "Failed to generate AI content. Make sure Gemini API key is configured.");
+            const message = err instanceof Error ? err.message : "Failed to generate AI content. Make sure Gemini API key is configured.";
+            setError(message);
         } finally {
             setGenerating(false);
         }
@@ -219,7 +238,14 @@ export default function AIComposer() {
 
                     {result.mediaUrl && (
                         <div className="border border-slate-100 rounded-xl overflow-hidden bg-slate-50 flex justify-center max-h-72">
-                            <img src={result.mediaUrl} alt="AI Generated" className="object-contain max-h-72" />
+                            <img
+                                src={result.mediaUrl}
+                                alt="AI Generated"
+                                className="object-contain max-h-72"
+                                onError={(e) => {
+                                    (e.target as HTMLImageElement).style.display = "none";
+                                }}
+                            />
                         </div>
                     )}
                 </div>

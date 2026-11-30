@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { SendIcon, CalendarIcon, AlertCircleIcon } from "lucide-react";
+import { SendIcon, CalendarIcon, AlertCircleIcon, XCircleIcon } from "lucide-react";
 import { api } from "../utils/api";
 
 interface Post {
@@ -7,7 +7,7 @@ interface Post {
     content: string;
     platforms: string[];
     scheduledFor: string;
-    status: "scheduled" | "published";
+    status: "draft" | "scheduled" | "publishing" | "published" | "failed";
     createdAt: string;
 }
 
@@ -20,20 +20,21 @@ export default function Dashboard() {
     useEffect(() => {
         async function fetchDashboardData() {
             try {
-                const postsData = await api.get("/posts");
-                // The post route returns { posts: [...] } or direct array. Let's handle both.
-                const fetchedPosts = Array.isArray(postsData) 
-                    ? postsData 
+                const postsData = await api.get<{ posts?: Post[] } | Post[]>("/posts");
+                const fetchedPosts = Array.isArray(postsData)
+                    ? postsData
                     : postsData?.posts || [];
                 setPosts(fetchedPosts);
 
-                const accountsData = await api.get("/accounts");
-                // The account route returns { Accounts: [...] } or direct array. Let's handle both.
-                const fetchedAccounts = Array.isArray(accountsData) 
-                    ? accountsData 
+                const accountsData = await api.get<{ Accounts?: { status?: string }[]; accounts?: { status?: string }[] } | { status?: string }[]>("/accounts");
+                const fetchedAccounts = Array.isArray(accountsData)
+                    ? accountsData
                     : accountsData?.Accounts || accountsData?.accounts || [];
-                setAccountsCount(fetchedAccounts.length);
-            } catch (err: any) {
+                const connectedOnly = fetchedAccounts.filter(
+                    (acc) => acc.status?.toLowerCase() === "connected"
+                );
+                setAccountsCount(connectedOnly.length);
+            } catch (err: unknown) {
                 console.error("Error fetching dashboard data:", err);
                 setError("Failed to load dashboard metrics.");
             } finally {
@@ -45,8 +46,9 @@ export default function Dashboard() {
     }, []);
 
     // Calculate dynamic stats
-    const scheduledPosts = posts.filter(p => p.status === "scheduled");
+    const scheduledPosts = posts.filter(p => p.status === "scheduled" || p.status === "publishing");
     const publishedPosts = posts.filter(p => p.status === "published");
+    const failedPosts = posts.filter(p => p.status === "failed");
 
     // Dynamic greeting based on time of day
     const getGreeting = () => {
@@ -87,7 +89,7 @@ export default function Dashboard() {
             )}
 
             {/* Stats Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className={`grid grid-cols-1 gap-6 ${failedPosts.length > 0 ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
                 {/* Stats Card 1 */}
                 <div className="bg-white rounded-2xl border border-slate-100 p-6 flex flex-col justify-between shadow-xs hover:shadow-md hover:border-slate-200/60 transition-all duration-200">
                     <div className="flex justify-between items-start">
@@ -135,6 +137,24 @@ export default function Dashboard() {
                         <p className="text-xs text-slate-400 mt-0.5">Social platforms synced</p>
                     </div>
                 </div>
+
+                {/* Stats Card 4 (Failed, shown when > 0) */}
+                {failedPosts.length > 0 && (
+                    <div className="bg-white rounded-2xl border border-rose-100 p-6 flex flex-col justify-between shadow-xs hover:shadow-md hover:border-rose-200/60 transition-all duration-200">
+                        <div className="flex justify-between items-start">
+                            <span className="text-4xl font-bold text-rose-600 tabular-nums">
+                                {failedPosts.length}
+                            </span>
+                            <span className="bg-rose-50 text-rose-600 text-[10px] font-semibold tracking-wider uppercase px-2 py-0.5 rounded-md">
+                                Attention
+                            </span>
+                        </div>
+                        <div className="mt-4">
+                            <p className="text-sm font-medium text-slate-600">Failed Posts</p>
+                            <p className="text-xs text-slate-400 mt-0.5">Could not be published</p>
+                        </div>
+                    </div>
+                )}
             </div>
 
             {/* Recent Activity Section */}
@@ -149,45 +169,58 @@ export default function Dashboard() {
                     </div>
                 ) : (
                     <div className="space-y-6">
-                        {posts.slice(0, 5).map((post) => (
-                            <div key={post._id} className="flex items-start gap-4">
-                                <div className={`size-10 rounded-xl flex items-center justify-center shrink-0 ${
-                                    post.status === "published" 
-                                        ? "bg-slate-50 border border-slate-100 text-slate-500" 
-                                        : "bg-indigo-50 border border-indigo-100/50 text-indigo-500"
-                                }`}>
-                                    {post.status === "published" ? (
-                                        <SendIcon className="size-4.5" />
-                                    ) : (
-                                        <CalendarIcon className="size-4.5" />
-                                    )}
-                                </div>
-                                <div className="flex-1 min-w-0 pt-0.5">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                        <span className={`text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md ${
-                                            post.status === "published"
-                                                ? "bg-slate-100 text-slate-600"
-                                                : "bg-indigo-50 text-indigo-600"
-                                        }`}>
-                                            {post.status}
-                                        </span>
-                                        <span className="text-slate-300 text-[10px]">•</span>
-                                        <span className="text-xs text-slate-400">
-                                            {new Date(post.createdAt).toLocaleString()}
-                                        </span>
+                        {posts.slice(0, 5).map((post) => {
+                            const isPublished = post.status === "published";
+                            const isFailed = post.status === "failed";
+
+                            return (
+                                <div key={post._id} className="flex items-start gap-4">
+                                    <div className={`size-10 rounded-xl flex items-center justify-center shrink-0 ${
+                                        isFailed
+                                            ? "bg-rose-50 border border-rose-100 text-rose-500"
+                                            : isPublished
+                                                ? "bg-emerald-50 border border-emerald-100 text-emerald-600"
+                                                : "bg-indigo-50 border border-indigo-100/50 text-indigo-500"
+                                    }`}>
+                                        {isFailed ? (
+                                            <XCircleIcon className="size-4.5" />
+                                        ) : isPublished ? (
+                                            <SendIcon className="size-4.5" />
+                                        ) : (
+                                            <CalendarIcon className="size-4.5" />
+                                        )}
                                     </div>
-                                    <p className="text-sm text-slate-600 font-medium mt-1.5 truncate">
-                                        {post.status === "published" 
-                                            ? `Published post to ${post.platforms.join(", ")}`
-                                            : `Scheduled post for ${post.platforms.join(", ")}`
-                                        }
-                                    </p>
-                                    <p className="text-xs text-slate-400 mt-1 line-clamp-1 italic">
-                                        "{post.content}"
-                                    </p>
+                                    <div className="flex-1 min-w-0 pt-0.5">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <span className={`text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md ${
+                                                isFailed
+                                                    ? "bg-rose-50 text-rose-600"
+                                                    : isPublished
+                                                        ? "bg-emerald-50 text-emerald-600"
+                                                        : "bg-indigo-50 text-indigo-600"
+                                            }`}>
+                                                {post.status}
+                                            </span>
+                                            <span className="text-slate-300 text-[10px]">•</span>
+                                            <span className="text-xs text-slate-400">
+                                                {new Date(post.createdAt).toLocaleString()}
+                                            </span>
+                                        </div>
+                                        <p className="text-sm text-slate-600 font-medium mt-1.5 truncate">
+                                            {isFailed
+                                                ? `Failed to publish to ${post.platforms.join(", ")}`
+                                                : isPublished
+                                                    ? `Published post to ${post.platforms.join(", ")}`
+                                                    : `Scheduled post for ${post.platforms.join(", ")}`
+                                            }
+                                        </p>
+                                        <p className="text-xs text-slate-400 mt-1 line-clamp-1 italic">
+                                            "{post.content}"
+                                        </p>
+                                    </div>
                                 </div>
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 )}
             </div>
