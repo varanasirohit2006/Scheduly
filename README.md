@@ -67,11 +67,12 @@ Scheduly/
 │   └── vite.config.ts
 │
 ├── server/                  # Express Backend
-│   ├── config/              # DB, Cloudinary, Multer, Zernio config
+│   ├── config/              # DB, Cloudinary, Multer, Scheduler, Zernio config
 │   ├── controllers/         # Route handlers
-│   ├── middleware/           # Auth middleware
+│   ├── middleware/          # Auth middleware
 │   ├── models/              # Mongoose schemas
 │   ├── routes/              # API route definitions
+│   ├── utils/               # Shared helpers (platform validation)
 │   ├── server.ts            # Entry point
 │   └── package.json
 │
@@ -84,7 +85,7 @@ Scheduly/
 
 ### Prerequisites
 
-- **Node.js** v18+
+- **Node.js** v20.19+ or v22+
 - **MongoDB** (local or Atlas)
 - **Cloudinary** account
 - **Zernio** API key
@@ -108,6 +109,7 @@ Create a `.env` file in the `server/` directory:
 
 ```env
 PORT=4000
+CLIENT_URL=http://localhost:5173
 MONGODB_URI=your_mongodb_connection_string
 JWT_SECRET=your_jwt_secret
 CLOUDINARY_CLOUD_NAME=your_cloud_name
@@ -117,11 +119,15 @@ ZERNIO_API_KEY=your_zernio_api_key
 GEMINI_API_KEY=your_gemini_api_key
 ```
 
+> **Note**: Both `MONGODB_URI` and `MONGO_URI` are supported. `JWT_SECRET` and a MongoDB URI are required on startup.
+
 Start the server:
 
 ```bash
 npm run server
 ```
+
+For a single non-watching run, use `npm start`.
 
 ### 3. Setup the Client
 
@@ -131,21 +137,32 @@ npm install
 npm run dev
 ```
 
+Optionally create `client/.env` if your backend is hosted on a different URL:
+
+```env
+VITE_API_URL=http://localhost:4000/api
+```
+
 The app will be available at `http://localhost:5173`
 
 ---
 
 ## 📡 API Routes
 
-| Method | Route | Description |
-|---|---|---|
-| POST | `/api/auth/register` | Register a new user |
-| POST | `/api/auth/login` | Login user |
-| GET | `/api/accounts` | Get connected social accounts |
-| POST | `/api/accounts/connect` | Connect a social platform |
-| GET | `/api/posts` | Get all scheduled posts |
-| POST | `/api/posts/create` | Create & schedule a post |
-| POST | `/api/posts/generate` | AI-generate post content |
+| Method | Route | Auth | Description |
+|---|---|---|---|
+| GET | `/` | Public | Health check (`Server is Live!`) |
+| POST | `/api/auth/register` | Public | Register a new user |
+| POST | `/api/auth/login` | Public | Login user & receive JWT |
+| GET | `/api/oauth/:platform/url` | Bearer | Generate Zernio OAuth URL (`linkedin`, `twitter`, `facebook`, `instagram`) |
+| GET | `/api/oauth/sync` | Bearer | Sync connected Zernio accounts to MongoDB |
+| GET | `/api/accounts` | Bearer | Get user's connected social accounts |
+| POST | `/api/accounts` | Bearer | Manually create a social account record |
+| DELETE | `/api/accounts/:id` | Bearer | Disconnect & delete a social account |
+| GET | `/api/posts` | Bearer | Get all posts for the authenticated user |
+| GET | `/api/posts/generations` | Bearer | Get AI content generation history |
+| POST | `/api/posts` | Bearer | Schedule or immediately publish a post (supports `multipart/form-data` media up to 50 MB) |
+| POST | `/api/posts/generate` | Bearer | Generate post caption (Gemini) and optional image (Pollinations.ai) |
 
 ---
 
